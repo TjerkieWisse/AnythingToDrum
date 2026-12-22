@@ -79,6 +79,20 @@ jobs:
           auval -v aumu Atd1 Frtv | tail -30
           exit "${PIPESTATUS[0]}"
 
+      - name: Where it crashed
+        if: failure() && runner.os == 'macOS'
+        run: |
+          sleep 20
+          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
+            [ -f "$report" ] || continue
+            echo "== $report"
+            tail -n +2 "$report" | python3 -c "
+          import json, sys
+          r = json.load(sys.stdin)
+          for f in r['threads'][r.get('faultingThread', 0)]['frames'][:40]:
+              print(r['usedImages'][f['imageIndex']].get('name'), f.get('symbol', hex(f['imageOffset'])))"
+          done
+
       - name: macOS installer
         if: runner.os == 'macOS' && matrix.installer
         run: installer/mac/build-pkg.sh "$ATD_NAME" "$ATD_VERSION" build/AnythingToDrum_artefacts/Release build/installer

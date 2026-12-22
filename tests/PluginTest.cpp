@@ -198,7 +198,12 @@ int main (int argc, char* argv[])
     }
     const juce::ScopedJuceInitialiser_GUI gui;
     const auto here = juce::File::getCurrentWorkingDirectory();
-    run (here.getChildFile (juce::String::fromUTF8 (argv[1])), here.getChildFile (juce::String::fromUTF8 (argv[2])));
+    // On a Mac, parts of a closed window live on until this pool is emptied, which has to be before JUCE
+    // shuts down. (A DAW empties one after every event.)
+    JUCE_AUTORELEASEPOOL
+    {
+        run (here.getChildFile (juce::String::fromUTF8 (argv[1])), here.getChildFile (juce::String::fromUTF8 (argv[2])));
+    }
     std::cout << (failures == 0 ? "All plugin checks passed\n" : juce::String (failures) + " checks FAILED\n") << std::flush;
     return failures == 0 ? 0 : 1;
 }
