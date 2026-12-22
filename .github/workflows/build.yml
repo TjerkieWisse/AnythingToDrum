@@ -1,0 +1,108 @@
+name: Build
+
+on:
+  push:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-15 }
+          - { name: Windows, os: windows-2022 }
+          # Only tests: there's no Linux installer.
+          - { name: Linux, os: ubuntu-24.04 }
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Name and version
+        run: |
+          echo "ATD_VERSION=$(sed -nE 's/^project\(AnythingToDrum VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)" >> "$GITHUB_ENV"
+          echo "ATD_NAME=$(sed -nE 's/^set\(ATD_PRODUCT_NAME "([^"]+)".*/\1/p' CMakeLists.txt)" >> "$GITHUB_ENV"
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libxext-dev libxcomposite-dev libgl1-mesa-dev xvfb ffmpeg
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DATD_BUILD_SCREENSHOT=ON
+          cmake --build build --config Release --parallel 4
+
+      - name: Engine test (with phone videos and voice memos)
+        run: build/AtdEngineTest_artefacts/Release/AtdEngineTest tests/media
+
+      - name: Plugin test
+        timeout-minutes: 5
+        run: |
+          test=build/AtdPluginTest_artefacts/Release/AtdPluginTest
+          if [ "$RUNNER_OS" = macOS ]; then test="$test.app/Contents/MacOS/AtdPluginTest"; fi
+          run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1400x1000x24"); fi
+          "${run[@]}" "$test" tests/media/clip.mov screenshots | cat
+          exit "${PIPESTATUS[0]}"
+
+      # The checks DAWs and their makers use: does the plugin behave the way a host expects?
+      - name: pluginval
+        timeout-minutes: 10
+        run: |
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_$RUNNER_OS.zip"
+          unzip -q pluginval.zip
+          case "$RUNNER_OS" in
+            macOS) tool=(pluginval.app/Contents/MacOS/pluginval) ;;
+            Linux) tool=(xvfb-run -a ./pluginval) ;;
+            *) tool=(./pluginval.exe) ;;
+          esac
+          "${tool[@]}" --strictness-level 8 --validate-in-process --validate "build/AnythingToDrum_artefacts/Release/VST3/$ATD_NAME.vst3" | tail -40
+          exit "${PIPESTATUS[0]}"
+
+      - name: Apple's Audio Unit check
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/AnythingToDrum_artefacts/Release/AU/$ATD_NAME.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aumu Atd1 Frtv | tail -30
+          exit "${PIPESTATUS[0]}"
+
+      - name: macOS installer
+        if: runner.os == 'macOS'
+        run: installer/mac/build-pkg.sh "$ATD_NAME" "$ATD_VERSION" build/AnythingToDrum_artefacts/Release build/installer
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppName=$env:ATD_NAME" "/DAppVersion=$env:ATD_VERSION" `
+            "/DArtefacts=$env:GITHUB_WORKSPACE\build\AnythingToDrum_artefacts\Release" installer\windows\installer.iss
+          exit $LASTEXITCODE
+
+      - name: Upload the installer
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-Installer
+          path: build/installer/*
+          if-no-files-found: error
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-Screenshots
+          path: screenshots/*.png
+          if-no-files-found: ignore

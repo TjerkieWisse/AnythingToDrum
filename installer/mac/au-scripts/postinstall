@@ -1,0 +1,4 @@
+#!/bin/bash
+# Makes macOS look for Audio Units again, so Logic sees the plugin without a restart.
+killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0
