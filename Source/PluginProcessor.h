@@ -105,6 +105,7 @@ private:
     std::unique_ptr<Watcher> watcher;
     std::atomic<int> changed { 0 }; // pads whose settings changed
     std::atomic<float>* volume = nullptr;
+    std::atomic<float>* human = nullptr;
     juce::LinearSmoothedValue<float> gain;
     std::array<std::atomic<float>*, atd::numDrums> levels {};
     juce::ThreadPool pool { 1 };

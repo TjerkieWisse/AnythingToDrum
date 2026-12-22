@@ -34,6 +34,7 @@ void PadSampler::prepare (double sampleRate)
     rate = sampleRate > 0.0 ? sampleRate : 44100.0;
     for (auto& v : voices) v.pad = -1;
     beatPlaying = false;
+    random = dsp::Random (1); // the same song sounds the same every time it's rendered
 }
 
 void PadSampler::setSample (int pad, SamplePtr sample)
@@ -47,7 +48,7 @@ void PadSampler::fadeActivity (float factor)
     for (auto& l : lights) l = l.load() * factor;
 }
 
-void PadSampler::start (int pad, float velocity, float semitones)
+void PadSampler::start (int pad, float velocity, float semitones, int wait)
 {
     SamplePtr sample;
     {
@@ -58,11 +59,10 @@ void PadSampler::start (int pad, float velocity, float semitones)
     if (sample == nullptr || sample->empty())
         return;
 
-    // A pad cuts off its own previous hit, and the closed hi-hat closes the open one.
-    const float quick = (float) (1.0 / (0.006 * rate));
+    // A pad's previous hit makes way for the next one, and the closed hi-hat closes the open one.
     for (auto& v : voices)
         if (v.pad == pad || (v.pad == (int) Drum::openHat && pad == (int) Drum::closedHat))
-            v.fadeStep = quick;
+            v.fadeStep = (float) (1.0 / ((v.pad == pad ? 0.03 : 0.012) * rate));
 
     Voice* free = nullptr;
     for (auto& v : voices)
@@ -77,6 +77,17 @@ void PadSampler::start (int pad, float velocity, float semitones)
     free->gain = std::pow (juce::jlimit (0.0f, 1.0f, velocity), 1.4f);
     free->fade = 1.0f;
     free->fadeStep = 0.0f;
+    free->open = 1.0f;
+    free->last = 0.0f;
+    free->wait = wait;
+    if (human)
+    {
+        free->step *= std::pow (2.0, 0.18 * random.bipolar() / 12.0);
+        free->gain *= dsp::toGain (0.8 * random.bipolar());
+        // How far a hit opens up depends on how hard it is: from about 2 kHz to everything.
+        const double hard = juce::jlimit (0.0, 1.0, velocity + 0.06 * random.bipolar());
+        if (hard < 0.97) free->open = (float) (1.0 - std::exp (-2.0 * dsp::pi * 1800.0 * std::pow (11.0, hard) / rate));
+    }
     lights[(size_t) pad] = 0.35f + 0.65f * velocity;
 }
 
@@ -91,7 +102,9 @@ void PadSampler::renderVoices (juce::AudioBuffer<float>& output, int from, int c
         const auto& s = *v.sample;
         const int n = (int) s.size();
         const float gain = v.gain * levels[(size_t) v.pad].load();
-        for (int i = 0; i < count; ++i)
+        const int late = std::min (count, v.wait);
+        v.wait -= late;
+        for (int i = late; i < count; ++i)
         {
             const int p = (int) v.position;
             if (p >= n || v.fade <= 0.0f)
@@ -105,7 +118,8 @@ void PadSampler::renderVoices (juce::AudioBuffer<float>& output, int from, int c
             const float t = (float) (v.position - p);
             const float a = p > 0 ? s[(size_t) p - 1] : 0.0f, b = s[(size_t) p];
             const float c = p + 1 < n ? s[(size_t) p + 1] : 0.0f, d = p + 2 < n ? s[(size_t) p + 2] : 0.0f;
-            const float value = b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
+            const float read = b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
+            const float value = v.last += v.open * (read - v.last);
             for (int ch = 0; ch < output.getNumChannels(); ++ch)
                 output.addSample (ch, from + i, value * gain * v.fade);
             v.position += v.step;
@@ -128,9 +142,13 @@ void PadSampler::playBeatStep (int step)
         { Drum::perc,      ".......5..5............5..5....." },
         { Drum::crash,     "7..............................." },
     };
+    // Nobody plays exactly on the line, and the notes in between come a little late.
     for (auto& r : rows)
         if (r.steps[step] != '.')
-            start ((int) r.drum, (float) (r.steps[step] - '0') / 9.0f, 0.0f);
+        {
+            const double late = human ? (step % 2 == 1 ? 0.012 : 0.0) + (r.drum == Drum::kick ? 0.002 : 0.006) * random.uniform() : 0.0;
+            start ((int) r.drum, (float) (r.steps[step] - '0') / 9.0f, 0.0f, (int) (late * rate));
+        }
 }
 
 void PadSampler::render (juce::AudioBuffer<float>& output, const juce::MidiBuffer& midi, double bpm)

@@ -90,6 +90,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DrumAudioProcessor::layout()
     };
     l.add (std::make_unique<Float> (juce::ParameterID ("drumness", 1), "Original to drum", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 60.0f, number (0, "%")));
     l.add (std::make_unique<Float> (juce::ParameterID ("volume", 1), "Volume", juce::NormalisableRange<float> (-48.0f, 6.0f, 0.1f, 2.0f), -4.0f, number (1, "dB", true)));
+    l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("human", 1), "Human feel", true));
     for (int i = 0; i < numDrums; ++i)
     {
         const juce::String name (info ((Drum) i).name);
@@ -115,6 +116,7 @@ DrumAudioProcessor::DrumAudioProcessor()
       parameters (*this, nullptr, "settings", layout())
 {
     volume = parameters.getRawParameterValue ("volume");
+    human = parameters.getRawParameterValue ("human");
     for (int i = 0; i < numDrums; ++i) levels[(size_t) i] = parameters.getRawParameterValue (padParameter (i, "level"));
     watcher = std::make_unique<Watcher> (*this);
     startTimer (40);
@@ -146,6 +148,7 @@ void DrumAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     if (auto* host = getPlayHead())
         if (const auto position = host->getPosition())
             if (const auto tempo = position->getBpm()) bpm = *tempo;
+    sampler.setHuman (human->load() > 0.5f);
     for (int i = 0; i < numDrums; ++i) sampler.setLevel (i, juce::Decibels::decibelsToGain (levels[(size_t) i]->load(), -100.0f));
     sampler.render (buffer, midi, bpm);
     gain.setTargetValue (juce::Decibels::decibelsToGain (volume->load(), -47.9f));

@@ -39,12 +39,13 @@ No AI and nothing to download: it's signal processing, and a kit takes a fractio
 
 1. **Find the moments** (`Source/core/SoundAnalyzer`). Everything in the sound that starts suddenly is a candidate, pinned to where its attack begins. A sound without clear starts (a hum, wind) gets its loudest places instead. Each is measured: loudness, brightness, noisiness, pitch, attack, length.
 2. **Cast them.** Each drum takes the moment that suits it best *within this sound*: a dull recording's brightest bit still becomes the hi-hat. They're spread out, so the kit uses different parts of the sound; the two hats share one, because they're one instrument.
-3. **Make the drums** (`Source/core/DrumMaker`). The drum *is* that bit of the sound; there's no synth or sample library behind it:
-   - **Body** (kick, snare, tom, perc): it zooms in on the loudest few milliseconds and plays them at the speed (for a kick typically 4 times slower, for a bright sound 30 times or more) that puts the sound's own pitch where the drum lives. Always by whole octaves, so the kit stays in the sound's key. A drum's quick fall in pitch and its decay go on top; the overtones, growl and wobble are the sound's.
-   - **Air** (the snare's rattle, clap, hats, crash): the sound sped up or slowed down only until it's as bright as such a drum can be. Something with a clear tone is broken up into tiny grains, so it rattles but keeps its colour.
-   - **Fit**: an equaliser corrects only the octaves that are louder or quieter than in real drums of that kind. Within those limits the sound keeps its own balance, and how long a drum rings follows from the sound too. That's what makes every sound give another kit.
-   - Highs a recording simply doesn't have (many phones stop at 8 kHz) are filled in with noise that follows its waveform.
+3. **Make the drums** (`Source/core/DrumMaker`), the way a producer makes them from found sounds:
+   - **The recording itself**, played straight through once, at one speed, from where it hits. Nothing is looped or chopped up. It's slowed down at most four times (kick, tom) or sped up at most four times (hats), because beyond that it stops sounding real; for drums with a pitch always by whole octaves, so the kit stays in the sound's key. It keeps its own attack, wobble and fade, and is only turned down where it rings longer than such a drum would.
+   - **What it's played on**: the recording also hits a drum's skin (kick, snare, tom), a cymbal's metal (hats, crash) or a snare's wires, and those ring. How they're tuned, how long they ring and how many overtones they have follows from the recording. The more it has of that itself, the less is added. The snare's rattle and part of the clap are noise, as they are in real ones, in the colour of the recording's first moment.
+   - **Fit**: an equaliser corrects only the octaves that are louder or quieter than in real drums of that kind. Highs a recording simply doesn't have (many phones stop at 8 kHz) are made from the octave below, like a studio exciter does.
+   - **A small room** around it all, calculated from how sound bounces between its walls.
    - As Character goes down, all of this is done less, until the bit is as it was recorded.
+4. **Play them** (`Source/engine/PadSampler`). No two hits are exactly the same, and soft hits are duller, as when somebody plays. Your DAW can switch that off with the *Human feel* setting. Dragged and exported WAVs don't have it.
 
 ## Building
 

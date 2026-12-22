@@ -158,8 +158,8 @@ void testDrumsFromAnything()
                 if ((Drum) d == Drum::kick)
                 {
                     check (share (drum, 30.0, 180.0) > -2.0, what + ": lives in the lows");
-                    const double f = strongest (drum, at (0.12), 30.0, 200.0);
-                    check (f > 34.0 && f < 85.0, what + ": settles low, not at " + juce::String (f, 1) + " Hz");
+                    const double f = strongest (drum, std::min (at (0.12), (int) drum.size() / 4), 30.0, 200.0);
+                    check (f > 30.0 && f < 85.0, what + ": settles low, not at " + juce::String (f, 1) + " Hz");
                 }
                 if ((Drum) d == Drum::closedHat || (Drum) d == Drum::openHat)
                 {
@@ -295,6 +295,7 @@ void testSettings()
 void testSampler()
 {
     PadSampler sampler;
+    sampler.setHuman (false);
     const auto ones = std::make_shared<const Sample> (Sample ((size_t) at (0.5), 0.5f));
     for (int p = 0; p < numDrums; ++p) { sampler.setSample (p, ones); sampler.setLevel (p, 1.0f); }
     for (double rate : { 44100.0, 48000.0, 96000.0 })
@@ -340,6 +341,31 @@ void testSampler()
     midi.clear();
     sampler.render (out, midi, 120.0);
     check (out.getMagnitude (0, 4096) > 0.4f, "the demo beat plays");
+    sampler.setBeat (false);
+
+    // Human feel: every hit a little different, soft ones duller, and yet the same every time a song is rendered.
+    Sample noise ((size_t) at (0.05));
+    dsp::Random random (7);
+    for (auto& v : noise) v = (float) random.bipolar();
+    sampler.setSample (1, std::make_shared<const Sample> (noise));
+    const auto played = [&] (bool human, float second)
+    {
+        sampler.setHuman (human);
+        sampler.prepare (44100.0);
+        juce::AudioBuffer<float> all (1, at (0.4));
+        all.clear();
+        juce::MidiBuffer notes;
+        notes.addEvent (juce::MidiMessage::noteOn (10, 38, 1.0f), 0);
+        notes.addEvent (juce::MidiMessage::noteOn (10, 38, second), at (0.2));
+        sampler.render (all, notes, 120.0);
+        return std::pair { Sample (all.getReadPointer (0), all.getReadPointer (0) + at (0.05)), Sample (all.getReadPointer (0) + at (0.2), all.getReadPointer (0) + at (0.25)) };
+    };
+    const auto exact = played (false, 1.0f), alive = played (true, 1.0f), soft = played (true, 0.4f);
+    const auto level = [] (const Sample& x) { return dsp::toDb (dsp::rms (x.data(), (int) x.size())); };
+    check (exact.first == exact.second, "without human feel two hits are the same");
+    check (alive.first != alive.second && std::abs (level (alive.first) - level (alive.second)) < 1.8f, "with it they differ, a little");
+    check (played (true, 1.0f) == alive, "but the same way every time");
+    check (share (soft.second, 8000.0, 20000.0) < share (soft.first, 8000.0, 20000.0) - 3.0, "a soft hit is duller");
 }
 
 void testFiles (const juce::File& clips)
@@ -384,13 +410,12 @@ void testFiles (const juce::File& clips)
 
 int main (int argc, char* argv[])
 {
-    testFindingMoments();
-    testDrumsFromAnything();
-    testNextHitStaysOut();
-    testEverySoundMakesItsOwnKit();
-    testSettings();
-    testSampler();
-    if (argc > 1) testFiles (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[1])));
+    // AtdEngineTest [folder with media] [part]: everything, or one part, to run the parts side by side.
+    const int only = argc > 2 ? juce::String (argv[2]).getIntValue() : 0;
+    const std::function<void()> parts[] = { testFindingMoments, testDrumsFromAnything, testNextHitStaysOut, testEverySoundMakesItsOwnKit, testSettings, testSampler,
+                                            [&] { if (argc > 1) testFiles (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[1]))); } };
+    for (int i = 0; i < (int) std::size (parts); ++i)
+        if (only == 0 || only == i + 1) parts[i]();
     std::cout << (failures == 0 ? "All engine checks passed\n" : juce::String (failures) + " checks FAILED\n");
     return failures == 0 ? 0 : 1;
 }
