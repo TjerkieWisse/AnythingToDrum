@@ -39,6 +39,7 @@ struct Moment
 {
     int start = 0;           // sample where it begins
     int length = 0;          // samples until it has died away or the next one begins
+    int next = 0;            // sample where the next one begins, or the sound ends: nothing from there on belongs to it
     float levelDb = -100.0f; // its loudest 10 ms
     float centroid = 1000.0f; // Hz, how bright
     float noisiness = 0.0f;  // 0 = pure tone, 1 = noise

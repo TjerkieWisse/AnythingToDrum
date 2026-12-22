@@ -371,7 +371,7 @@ void DrumAudioProcessor::getStateInformation (juce::MemoryBlock& data)
             k.setProperty ("shortened", kit.shortened, nullptr);
             k.setProperty ("sound", juce::var (packedSound), nullptr);
             for (auto& m : kit.sound->moments)
-                k.appendChild ({ "moment", { { "start", m.start }, { "length", m.length }, { "level", m.levelDb }, { "centroid", m.centroid },
+                k.appendChild ({ "moment", { { "start", m.start }, { "length", m.length }, { "next", m.next }, { "level", m.levelDb }, { "centroid", m.centroid },
                                              { "noisiness", m.noisiness }, { "pitch", m.pitch }, { "tonality", m.tonality }, { "attack", m.attack } } }, nullptr);
             for (int i = 0; i < numDrums; ++i)
             {
@@ -416,6 +416,7 @@ void DrumAudioProcessor::setStateInformation (const void* data, int size)
                 Moment m;
                 m.start = juce::jlimit (0, length - 1, (int) c["start"]);
                 m.length = std::max (1, (int) c["length"]);
+                m.next = juce::jlimit (m.start, length, (int) c.getProperty ("next", length));
                 m.levelDb = c["level"];
                 m.centroid = std::max (20.0f, (float) c["centroid"]);
                 m.noisiness = c["noisiness"];

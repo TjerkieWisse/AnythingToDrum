@@ -311,13 +311,18 @@ Buffer enveloped (Buffer x, Envelope&& envelope)
 }
 } // namespace
 
-std::vector<float> DrumMaker::make (const Sound& sound, const Moment& m, Drum drum, Shape shape)
+std::vector<float> DrumMaker::make (const Sound& sound, const Moment& moment, Drum drum, Shape shape)
 {
-    const auto& x = sound.audio;
+    // Only the part of the sound that belongs to this moment, so nothing below can reach the next hit.
+    const int size = (int) sound.audio.size(), begin = juce::jlimit (0, size, moment.start - 256);
+    const int stop = juce::jlimit (begin, size, std::min (moment.next, moment.start + samples (3.0)));
+    const Buffer x (sound.audio.begin() + begin, sound.audio.begin() + stop);
+    Moment m = moment;
+    m.start = moment.start - begin;
     const double amount = juce::jlimit (0.0, 1.0, (double) shape.drumness);
     const double tune = std::pow (2.0, shape.tune / 12.0);
     const double longer = juce::jlimit (0.2, 4.0, (double) shape.length);
-    dsp::Random random ((uint64_t) (m.start + 1) * 31 + (uint64_t) drum);
+    dsp::Random random ((uint64_t) (moment.start + 1) * 31 + (uint64_t) drum);
 
     static constexpr double usualLength[numDrums] = { 0.50, 0.30, 0.28, 0.13, 0.62, 0.45, 0.20, 2.2 };
     const double seconds = usualLength[(size_t) drum] * longer;
@@ -436,11 +441,11 @@ std::vector<float> DrumMaker::make (const Sound& sound, const Moment& m, Drum dr
         const double natural = juce::jlimit (0.08, 3.0, std::max (3.0 * seconds, 0.35 * longer));
         const double alone = std::max (0.12, m.length / workRate / tune);
         const double lasting = std::min (alone, natural * std::pow (seconds / natural, std::sqrt (amount)));
-        const int dryLength = samples (lasting * 1.1);
-        auto original = dsp::readResampled (x, m.start, tune, dryLength);
+        const double whole = std::max (0.002, std::min (lasting * 1.1, (stop - moment.start) / workRate / tune)); // with its fade
+        auto original = dsp::readResampled (x, m.start, tune, samples (whole));
         for (size_t i = 0; i < original.size(); ++i)
         {
-            const double t = i / workRate, left = 1.0 - t / (lasting * 1.1);
+            const double t = i / workRate, left = 1.0 - t / whole;
             original[i] *= (float) (std::pow (decay (t, lasting * 1.4), amount) * std::min (1.0, left * 5.0));
         }
         if (drum == Drum::closedHat || drum == Drum::openHat || drum == Drum::crash) // hats don't rumble

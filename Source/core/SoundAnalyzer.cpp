@@ -106,15 +106,22 @@ int measureLength (const std::vector<float>& levels, int start, int limit)
         if (b > first + 1 && levels[(size_t) b] < top - 40.0f)
             break;
     }
-    return std::max (block, b * block - start);
+    return std::max (1, std::min (std::max (start + block, b * block), limit) - start);
 }
 
-void describe (const juce::dsp::FFT& fft, const std::vector<float>& x, const std::vector<float>& levels, Moment& m)
+void describe (const juce::dsp::FFT& fft, const std::vector<float>& audio, Moment& m)
 {
+    // Only the part that belongs to it, and a little of what came before: a loud hit right after a quiet
+    // moment would otherwise decide what the moment seems to be. It starts a whole number of blocks in.
+    const int begin = std::max (0, m.start - 8 * block), end = std::min ({ m.next, (int) audio.size(), m.start + (int) (0.5 * workRate) });
+    const std::vector<float> x (audio.begin() + begin, audio.begin() + std::max (begin, end));
+    const auto levels = blockLevels (x);
+    const int start = m.start - begin;
+
     // Loudness, and how far it rises above the 40 ms before it.
-    const int first = m.start / block;
+    const int first = start / block;
     m.levelDb = -100.0f;
-    for (int b = first; b < (int) levels.size() && b < first + 12 && b * block < m.start + std::max (m.length, block); ++b)
+    for (int b = first; b < (int) levels.size() && b < first + 12 && b * block < start + std::max (m.length, block); ++b)
         m.levelDb = std::max (m.levelDb, levels[(size_t) b]);
     float before = -100.0f;
     for (int b = std::max (0, first - 5); b < first; ++b)
@@ -127,7 +134,7 @@ void describe (const juce::dsp::FFT& fft, const std::vector<float>& x, const std
     const int span = juce::jlimit (1, (int) (0.15 * workRate), m.length);
     for (int s = 0; s < span; s += spectrumSize / 2)
     {
-        frameMagnitudes (fft, x, m.start + s - spectrumSize / 4, spectrumSize, buffer, mags);
+        frameMagnitudes (fft, x, start + s - spectrumSize / 4, spectrumSize, buffer, mags);
         for (size_t k = 0; k < power.size(); ++k) power[k] += (double) mags[k] * mags[k];
     }
     double sum = 0.0, weighted = 0.0;
@@ -158,7 +165,7 @@ void describe (const juce::dsp::FFT& fft, const std::vector<float>& x, const std
     // Pitch, 50 to 1500 Hz: the lag at which the sound best repeats itself (normalised
     // autocorrelation; the shortest of the lags that are about as good, so it isn't an octave low).
     constexpr int window = 2048, minLag = (int) (workRate / 1500.0), maxLag = (int) (workRate / 50.0);
-    const int from = m.start + std::min (m.length / 4, (int) (0.02 * workRate));
+    const int from = start + std::min (m.length / 4, (int) (0.02 * workRate));
     std::vector<float> seg ((size_t) (window + maxLag), 0.0f);
     for (int i = 0; i < (int) seg.size() && from + i < (int) x.size(); ++i) seg[(size_t) i] = x[(size_t) (from + i)];
     std::vector<double> squares (seg.size() + 1, 0.0);
@@ -329,9 +336,9 @@ Sound SoundAnalyzer::analyse (std::vector<float> audio)
         Moment m;
         m.start = place;
         const auto following = std::upper_bound (clear.begin(), clear.end(), place);
-        const int next = following != clear.end() ? *following : (int) x.size();
-        m.length = measureLength (levels, m.start, std::min (next, m.start + (int) (2.0 * workRate)));
-        describe (fft, x, levels, m);
+        m.next = following != clear.end() ? *following : (int) x.size();
+        m.length = measureLength (levels, m.start, std::min (m.next, m.start + (int) (2.0 * workRate)));
+        describe (fft, x, m);
         sound.moments.push_back (m);
     }
     choose (sound);
@@ -344,20 +351,22 @@ Moment SoundAnalyzer::momentAt (const Sound& sound, int sample, int snap)
     sample = juce::jlimit (0, std::max (0, (int) x.size() - block), sample);
     const Moment* nearest = nullptr;
     int next = (int) x.size();
+    auto begins = [&] (int place) { if (place > sample + snap) next = std::min (next, place); };
+    if (! sound.moments.empty()) begins (sound.moments.front().start);
     for (auto& m : sound.moments)
     {
         if (std::abs (m.start - sample) <= snap && (nearest == nullptr || std::abs (m.start - sample) < std::abs (nearest->start - sample)))
             nearest = &m;
-        if (m.start > sample + block) next = std::min (next, m.start);
+        begins (m.next);
     }
     if (nearest != nullptr)
         return *nearest;
 
     Moment m;
     m.start = sample;
-    const auto levels = blockLevels (x);
-    m.length = measureLength (levels, m.start, std::min (next, m.start + (int) (2.0 * workRate)));
-    describe (juce::dsp::FFT (11), x, levels, m);
+    m.next = next;
+    m.length = measureLength (blockLevels (x), m.start, std::min (next, m.start + (int) (2.0 * workRate)));
+    describe (juce::dsp::FFT (11), x, m);
     return m;
 }
 } // namespace atd

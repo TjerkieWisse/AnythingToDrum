@@ -165,6 +165,41 @@ void testDrumsFromAnything()
     check (! SoundAnalyzer::analyse ({}).usable(), "nothing isn't usable");
 }
 
+// A drum made from what comes before a hit never contains that hit, however quiet the part before it is
+// (it's made louder, so even a few milliseconds of the hit would stand out).
+void testNextHitStaysOut()
+{
+    auto x = noise (2.5, 0.002);
+    addHit (x, 0.50, 700.0, 0.12, 0.60);
+    addHit (x, 1.00, 0.0, 0.9, 0.40);
+    const auto sound = SoundAnalyzer::analyse (x);
+    int hit = (int) x.size();
+    for (auto& m : sound.moments)
+        if (m.start > at (0.99)) hit = std::min (hit, m.start);
+    check (std::abs (hit - at (1.0)) < at (0.006), "finds the loud hit");
+    auto without = sound; // the same sound, with silence from the hit on
+    std::fill (without.audio.begin() + hit, without.audio.end(), 0.0f);
+
+    for (double place : { 0.5, 0.7, 0.85, 0.93, 0.97 })
+    {
+        const auto m = SoundAnalyzer::momentAt (sound, at (place)), same = SoundAnalyzer::momentAt (without, at (place));
+        const auto what = "from " + juce::String (place, 2) + " s, just before a hit";
+        check (m.start + m.length <= hit, what + ": ends before it");
+        check (std::abs (m.centroid - same.centroid) < 1.0f && std::abs (m.pitch - same.pitch) < 0.5f && std::abs (m.levelDb - same.levelDb) < 0.1f, what + ": described without it");
+        for (int d = 0; d < numDrums; ++d)
+            for (float drumness : { 0.0f, 0.5f, 1.0f })
+                for (float tune : { -7.0f, 0.0f, 12.0f })
+                {
+                    const Shape shape { drumness, tune, 2.0f };
+                    const auto a = DrumMaker::make (sound, m, (Drum) d, shape), b = DrumMaker::make (without, m, (Drum) d, shape);
+                    float most = 0.0f;
+                    for (size_t i = 0; i < std::max (a.size(), b.size()); ++i)
+                        most = std::max (most, std::abs ((i < a.size() ? a[i] : 0.0f) - (i < b.size() ? b[i] : 0.0f)));
+                    check (most < 0.001f, what + ", " + info ((Drum) d).name + " at " + juce::String (drumness, 1) + ", tuned " + juce::String (tune) + ": without it (" + juce::String (most, 3) + ")");
+                }
+    }
+}
+
 void testSettings()
 {
     auto x = noise (2.0, 0.002);
@@ -288,6 +323,7 @@ int main (int argc, char* argv[])
 {
     testFindingMoments();
     testDrumsFromAnything();
+    testNextHitStaysOut();
     testSettings();
     testSampler();
     if (argc > 1) testFiles (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[1])));
