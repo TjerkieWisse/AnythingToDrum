@@ -567,7 +567,9 @@ std::vector<float> DrumMaker::make (const Sound& sound, const Moment& moment, Dr
         }
         case Drum::clap:
         {
-            // A few people, never quite together and never quite the same.
+            // A few people, never quite together and never quite the same. A dull, long sound makes a loose,
+            // slow clap, a sharp, short one a tight clap.
+            const double loose = juce::jlimit (0.0, 1.0, 0.5 * (1.0 - bright) + 0.5 * std::log2 (own / 0.05) / 4.0);
             const auto one = [&] (double detune, double time)
             {
                 auto y = take (p, speed * std::pow (2.0, detune * pull), time * 1.2 + 0.03);
@@ -577,22 +579,26 @@ std::vector<float> DrumMaker::make (const Sound& sound, const Moment& moment, Dr
                 // Skin on skin.
                 const auto clapped = rattle (y, time, time * 1.2 + 0.01, random);
                 for (auto& v : y) v *= (float) plainly;
-                addTo (y, clapped, 1.1 * helped);
+                addTo (y, clapped, 0.95 * helped);
                 normalise (y);
                 return y;
             };
-            made = one (0.0, seconds * mix (0.9, 0.5, bright));
-            const int hands = 3 + (int) (random.uniform() * 2.99);
+            made = one (0.0, seconds * mix (0.40, 1.25, loose));
+            const int hands = 3 + juce::roundToInt (1.5 * loose + random.uniform());
             Buffer all;
             double at = 0.0;
             for (int i = 0; i < hands; ++i)
             {
                 const bool last = i == hands - 1;
-                const auto hand = last ? made : one (0.14 * random.bipolar(), 0.016 + 0.018 * random.uniform());
+                // (One at a time: compilers differ in which argument they work out first, and a Mac has to make the
+                // same drum as Windows.)
+                const double detune = 0.14 * random.bipolar();
+                const double time = mix (0.013, 0.032, loose) * (0.8 + 0.4 * random.uniform());
+                const auto hand = last ? made : one (detune, time);
                 Buffer later ((size_t) samples (at), 0.0f);
                 later.insert (later.end(), hand.begin(), hand.end());
                 addTo (all, later, last ? 1.0 : pull * (0.65 + 0.35 * random.uniform()));
-                at += pull * ((0.007 + 0.007 * random.uniform()) * 0.9);
+                at += pull * mix (0.008, 0.015, loose) * (0.75 + 0.5 * random.uniform());
             }
             made = std::move (all);
             break;
