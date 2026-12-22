@@ -31,11 +31,25 @@ inline juce::ColourGradient flowGradient (juce::Rectangle<float> area, double at
     return g;
 }
 
+// Every typeface is made once, and kept until JUCE shuts down (which is when the last plugin closes).
+// Not longer: at the very end of a Mac program, letting go of a typeface crashes it.
+struct Faces : private juce::DeletedAtShutdown
+{
+    static Faces& get()
+    {
+        if (instance == nullptr) instance = new Faces();
+        return *instance;
+    }
+    std::map<const char*, juce::Typeface::Ptr> made;
+
+private:
+    ~Faces() override { instance = nullptr; }
+    static inline Faces* instance = nullptr;
+};
+
 inline juce::Font make (const char* data, int size, float height)
 {
-    // Every typeface is made once and kept.
-    static std::map<const char*, juce::Typeface::Ptr> faces;
-    auto& face = faces[data];
+    auto& face = Faces::get().made[data];
     if (face == nullptr) face = juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
     return juce::Font (juce::FontOptions (face).withHeight (height));
 }
