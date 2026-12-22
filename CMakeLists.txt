@@ -119,7 +119,7 @@ if(ATD_BUILD_TESTS)
 endif()
 
 if(ATD_BUILD_SCREENSHOT)
-    juce_add_gui_app(AtdPluginTest PRODUCT_NAME "AtdPluginTest")
+    juce_add_console_app(AtdPluginTest PRODUCT_NAME "AtdPluginTest")
     target_sources(AtdPluginTest PRIVATE tests/PluginTest.cpp ${ATD_PLUGIN})
     atd_setup(AtdPluginTest)
     target_compile_definitions(AtdPluginTest PRIVATE JucePlugin_Name="${ATD_PRODUCT_NAME}" JUCE_MODAL_LOOPS_PERMITTED=1)

@@ -79,37 +79,38 @@ double curve (double freq, std::initializer_list<std::pair<double, double>> poin
     return previous.second;
 }
 
+// The frequency bands the texture is shaped in, and the transform behind them.
+struct Bands
+{
+    static constexpr int order = 10, size = 1 << order, step = size / 4, bins = size / 2 + 1, count = 30;
+    std::array<float, size> window {};
+    std::array<double, bins> position {}; // which band a frequency falls in (between two: part of each)
+    std::array<double, count> centre {};  // Hz
+
+    // Evenly spread over the ear's own scale, from the first frequency the transform can tell from 0 Hz.
+    Bands()
+    {
+        const double lowest = ear (workRate / size), range = ear (workRate / 2.0) - lowest;
+        for (int i = 0; i < size; ++i) window[(size_t) i] = (float) std::sqrt (0.5 - 0.5 * std::cos (2.0 * dsp::pi * i / size));
+        for (int k = 1; k < bins; ++k) position[(size_t) k] = (ear (k * workRate / size) - lowest) / range * (count - 1);
+        for (int b = 0; b < count; ++b) centre[(size_t) b] = (std::pow (10.0, (lowest + range * b / (count - 1)) / 21.4) - 1.0) / 0.00437;
+    }
+    static double ear (double freq) { return 21.4 * std::log10 (1.0 + 0.00437 * freq); }
+};
+
 // Pulls the sound's loudness in every frequency band, moment by moment, towards `tone`; what happens
 // inside a band (its harmonics, crackle, wobble) stays the sound's own. `amount` 0 leaves it as it is.
 // Where the sound has next to nothing in a band to turn up (a phone recording often stops at 8 kHz),
 // the band is filled with noise that follows the sound's own waveform.
 Buffer shapeTone (const Buffer& in, const Tone& tone, double amount, dsp::Random& random)
 {
-    constexpr int order = 10, size = 1 << order, step = size / 4, bins = size / 2 + 1, bands = 30;
+    static const Bands table;
+    constexpr int size = Bands::size, step = Bands::step, bins = Bands::bins, bands = Bands::count;
     constexpr double maxBoostDb = 36.0;
-    const juce::dsp::FFT fft (order);
-    static const auto window = []
-    {
-        std::array<float, size> w {};
-        for (int i = 0; i < size; ++i) w[(size_t) i] = (float) std::sqrt (0.5 - 0.5 * std::cos (2.0 * dsp::pi * i / size));
-        return w;
-    }();
-    // Bands evenly spread over the ear's own scale, from the first frequency the transform can tell
-    // apart from 0 Hz.
-    static const auto erb = [] (double f) { return 21.4 * std::log10 (1.0 + 0.00437 * f); };
-    static const double lowest = erb (workRate / size), highest = erb (workRate / 2.0);
-    static const auto position = []
-    {
-        std::array<double, bins> p {};
-        for (int k = 1; k < bins; ++k) p[(size_t) k] = (erb (k * workRate / size) - lowest) / (highest - lowest) * (bands - 1);
-        return p;
-    }();
-    static const auto centre = []
-    {
-        std::array<double, bands> c {};
-        for (int b = 0; b < bands; ++b) c[(size_t) b] = (std::pow (10.0, (lowest + (highest - lowest) * b / (bands - 1)) / 21.4) - 1.0) / 0.00437;
-        return c;
-    }();
+    const juce::dsp::FFT fft (Bands::order);
+    const auto& window = table.window;
+    const auto& position = table.position;
+    const auto& centre = table.centre;
 
     const int n = (int) in.size(), frames = n / step + 4;
     Buffer noise (in.size());

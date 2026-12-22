@@ -49,10 +49,8 @@ jobs:
         timeout-minutes: 5
         run: |
           test=build/AtdPluginTest_artefacts/Release/AtdPluginTest
-          if [ "$RUNNER_OS" = macOS ]; then test="$test.app/Contents/MacOS/AtdPluginTest"; fi
           run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1400x1000x24"); fi
-          "${run[@]}" "$test" tests/media/clip.mov screenshots | cat
-          exit "${PIPESTATUS[0]}"
+          ${run[@]+"${run[@]}"} "$test" tests/media/clip.mov screenshots
 
       # The checks DAWs and their makers use: does the plugin behave the way a host expects?
       - name: pluginval

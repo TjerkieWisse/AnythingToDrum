@@ -189,23 +189,16 @@ void run (const juce::File& file, const juce::File& out)
 }
 } // namespace
 
-struct TestApp : juce::JUCEApplication
+int main (int argc, char* argv[])
 {
-    const juce::String getApplicationName() override { return "AtdPluginTest"; }
-    const juce::String getApplicationVersion() override { return "1"; }
-    void initialise (const juce::String&) override
+    if (argc < 3)
     {
-        const auto args = getCommandLineParameterArray();
-        juce::MessageManager::callAsync ([this, args]
-        {
-            const auto here = juce::File::getCurrentWorkingDirectory();
-            if (args.size() < 2) { failures = 1; std::cout << "Usage: AtdPluginTest <sound> <folder>\n"; }
-            else run (here.getChildFile (args[0].unquoted()), here.getChildFile (args[1].unquoted()));
-            std::cout << (failures == 0 ? "All plugin checks passed\n" : juce::String (failures) + " checks FAILED\n") << std::flush;
-            setApplicationReturnValue (failures == 0 ? 0 : 1);
-            quit();
-        });
+        std::cout << "Usage: AtdPluginTest <sound> <folder>\n";
+        return 2;
     }
-    void shutdown() override {}
-};
-START_JUCE_APPLICATION (TestApp)
+    const juce::ScopedJuceInitialiser_GUI gui;
+    const auto here = juce::File::getCurrentWorkingDirectory();
+    run (here.getChildFile (juce::String::fromUTF8 (argv[1])), here.getChildFile (juce::String::fromUTF8 (argv[2])));
+    std::cout << (failures == 0 ? "All plugin checks passed\n" : juce::String (failures) + " checks FAILED\n") << std::flush;
+    return failures == 0 ? 0 : 1;
+}
