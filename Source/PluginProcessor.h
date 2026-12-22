@@ -14,8 +14,10 @@ struct Kit
     {
         int choice = 0;       // which of the sound's best moments for this drum
         int customStart = -1; // or a place the user pointed at (samples), when 0 or more
+        int customLength = 0; // how much from there, when the user chose that too
         atd::Moment moment;   // where it is now
         atd::SamplePtr sample;
+        double speed = 1.0;   // how fast the sound is played in it: 0.1 = ten times slower than recorded
     };
 
     Status status = Status::empty;
@@ -62,7 +64,9 @@ public:
     Kit getKit() const;
     void loadFile (const juce::File&);
     void stepChoice (int pad, int delta);        // the next or previous of the best moments
-    void setMoment (int pad, int sample);        // any place in the sound
+    // Any place in the sound, and optionally exactly how much of it. Lands on the start of a hit that's
+    // at most `snap` samples away.
+    void setMoment (int pad, int sample, int length = 0, int snap = (int) (0.02 * atd::workRate));
     void shuffle();                              // another of the best moments for every pad
     void play (int pad) { sampler.trigger (pad); }
     void setBeat (bool on) { sampler.setBeat (on); }
@@ -76,7 +80,8 @@ public:
     juce::File exportKit (const juce::File& parent) const;         // the new folder, or File()
     static juce::File dragFolder(); // where a pad is written while it's dragged into the DAW
 
-    static juce::String padParameter (int pad, const char* what); // "tune", "length" or "level"
+    // `what`: "tune", "length", "level", or the equaliser's "low", "mid" and "high" (dB) and "lowHz", "midHz", "highHz"
+    static juce::String padParameter (int pad, const char* what);
     juce::AudioProcessorValueTreeState parameters;
 
 private:
@@ -87,7 +92,7 @@ private:
     atd::Shape shapeFor (int pad) const;
     void remake (int pads);   // a bit per pad: make them again in the background
     void moveTo (int pad);    // works out the pad's moment from its choice or custom place (kitLock held)
-    void setSample (int pad, atd::SamplePtr);  // (kitLock held)
+    void setSample (int pad, atd::SamplePtr, double speed); // (kitLock held)
 
     mutable juce::CriticalSection kitLock;
     Kit kit;

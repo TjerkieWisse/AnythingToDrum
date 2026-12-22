@@ -61,11 +61,20 @@ struct Sound
     bool usable() const { return ! moments.empty(); }
 };
 
+// An equaliser with three points the user can move: everything below the first, around the second and
+// above the third.
+struct Tone
+{
+    struct Point { float hz, db; };
+    std::array<Point, 3> points { { { 120.0f, 0.0f }, { 1000.0f, 0.0f }, { 6000.0f, 0.0f } } };
+};
+
 // How a drum is made from its moment.
 struct Shape
 {
-    float drumness = 0.7f; // 0 = the sound as it is, 1 = all drum
+    float drumness = 0.6f; // 0 = the sound as it is, 1 = all drum
     float tune = 0.0f;     // semitones
-    float length = 1.0f;   // times the drum's usual length
+    float length = 1.0f;   // times the length it would have by itself
+    Tone tone {};
 };
 } // namespace atd

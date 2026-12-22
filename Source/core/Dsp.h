@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <vector>
 
@@ -83,6 +85,52 @@ inline double rms (const float* x, int n)
     for (int i = 0; i < n; ++i) s += (double) x[i] * x[i];
     return n > 0 ? std::sqrt (s / n) : 0.0;
 }
+
+// A second-order filter: one band of an equaliser, or a band on its own.
+struct Filter
+{
+    enum class Kind { bell, lowShelf, highShelf, band };
+
+    static Filter make (Kind kind, double freq, double q, double gainDb, double rate)
+    {
+        const double w = 2.0 * pi * std::min (freq, rate * 0.49) / rate, c = std::cos (w), alpha = std::sin (w) / (2.0 * q), g = std::pow (10.0, gainDb / 40.0);
+        const double r = 2.0 * std::sqrt (g) * alpha;
+        double a0 = 1.0;
+        Filter f;
+        switch (kind)
+        {
+            case Kind::bell:      f.b = { 1.0 + alpha * g, -2.0 * c, 1.0 - alpha * g };  a0 = 1.0 + alpha / g;  f.a = { -2.0 * c, 1.0 - alpha / g };  break;
+            case Kind::band:      f.b = { alpha, 0.0, -alpha };                          a0 = 1.0 + alpha;      f.a = { -2.0 * c, 1.0 - alpha };      break;
+            case Kind::lowShelf:  f.b = { g * ((g + 1.0) - (g - 1.0) * c + r), 2.0 * g * ((g - 1.0) - (g + 1.0) * c), g * ((g + 1.0) - (g - 1.0) * c - r) };
+                                  a0 = (g + 1.0) + (g - 1.0) * c + r;  f.a = { -2.0 * ((g - 1.0) + (g + 1.0) * c), (g + 1.0) + (g - 1.0) * c - r };  break;
+            case Kind::highShelf: f.b = { g * ((g + 1.0) + (g - 1.0) * c + r), -2.0 * g * ((g - 1.0) + (g + 1.0) * c), g * ((g + 1.0) + (g - 1.0) * c - r) };
+                                  a0 = (g + 1.0) - (g - 1.0) * c + r;  f.a = { 2.0 * ((g - 1.0) - (g + 1.0) * c), (g + 1.0) - (g - 1.0) * c - r };  break;
+        }
+        for (auto& v : f.b) v /= a0;
+        for (auto& v : f.a) v /= a0;
+        return f;
+    }
+
+    void apply (std::vector<float>& x) const
+    {
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (auto& v : x)
+        {
+            const double y = b[0] * v + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2;
+            x2 = x1; x1 = v; y2 = y1; y1 = y;
+            v = (float) y;
+        }
+    }
+
+    double gainDb (double freq, double rate) const // what it does at one frequency
+    {
+        const auto z = std::polar (1.0, -2.0 * pi * freq / rate);
+        return 20.0 * std::log10 (std::abs ((b[0] + b[1] * z + b[2] * z * z) / (1.0 + a[0] * z + a[1] * z * z)) + 1.0e-12);
+    }
+
+    std::array<double, 3> b {};
+    std::array<double, 2> a {};
+};
 
 // Second-order high-pass, in place.
 inline void highPass (std::vector<float>& x, double freq, double rate)

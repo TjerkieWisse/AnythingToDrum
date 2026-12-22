@@ -46,7 +46,7 @@ int main (int argc, char* argv[])
         {
             const auto& m = sound.moments[(size_t) sound.choices[(size_t) d].front()];
             sampler.setLevel (d, 0.63f);
-            sampler.setSample (d, std::make_shared<const atd::Sample> (atd::DrumMaker::make (sound, m, (atd::Drum) d, { args.size() > 3 ? args[3].getFloatValue() : 0.7f, 0.0f, 1.0f })));
+            sampler.setSample (d, std::make_shared<const atd::Sample> (atd::DrumMaker::make (sound, m, (atd::Drum) d, { args.size() > 3 ? args[3].getFloatValue() : 0.6f, 0.0f, 1.0f })));
         }
         const double bpm = args.size() > 4 ? args[4].getDoubleValue() : 100.0;
         const int bars = (int) (atd::workRate * 60.0 / bpm * 16.0), lead = std::min ((int) sound.audio.size(), (int) (2.5 * atd::workRate));
@@ -73,6 +73,7 @@ int main (int argc, char* argv[])
         const auto& m = sound.moments[(size_t) sound.choices[(size_t) d].front()];
         const auto audio = atd::DrumMaker::make (sound, m, (atd::Drum) d, shape);
         if (! atd::MediaReader::writeWav (folder.getChildFile (juce::String (atd::info ((atd::Drum) d).fileName) + ".wav"), audio)) return 1;
+        std::cout << atd::info ((atd::Drum) d).name << ": " << m.length / 44 << " ms of it from " << juce::String (m.start / atd::workRate, 3) << " s, at " << juce::String (atd::DrumMaker::speed (sound, m, (atd::Drum) d, shape), 3) << "x speed\n";
     }
     std::cout << sound.moments.size() << " moments; analysed in " << juce::roundToInt (analysed - before) << " ms, kit made in "
               << juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - analysed) << " ms\n";

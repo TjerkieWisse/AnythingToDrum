@@ -4,6 +4,7 @@
 #include "ui/Look.h"
 #include "ui/PadTile.h"
 #include "ui/SoundView.h"
+#include "ui/ToneView.h"
 
 class DrumEditor : public juce::AudioProcessorEditor,
                    public juce::FileDragAndDropTarget,
@@ -37,6 +38,8 @@ private:
     std::unique_ptr<juce::Drawable> logo;
 
     atd::SoundView view;
+    atd::ToneView toneView;
+    juce::TextButton zoomOut { "-" }, zoomIn { "+" };
     std::vector<std::unique_ptr<atd::PadTile>> tiles;
     juce::TextButton beatButton { "Play beat" }, shuffleButton { "Shuffle" }, loadButton { "Load" }, exportButton { "Export kit" };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };

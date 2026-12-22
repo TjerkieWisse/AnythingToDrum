@@ -78,6 +78,7 @@ set(ATD_PLUGIN
     Source/ui/Look.cpp
     Source/ui/PadTile.cpp
     Source/ui/SoundView.cpp
+    Source/ui/ToneView.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 

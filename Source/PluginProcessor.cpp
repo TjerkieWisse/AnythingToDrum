@@ -37,6 +37,11 @@ std::vector<float> unpack (const juce::MemoryBlock* block)
     return { buffer.getReadPointer (0), buffer.getReadPointer (0) + buffer.getNumSamples() };
 }
 
+constexpr const char* bands[] = { "low", "mid", "high" };
+constexpr const char* bandFreqs[] = { "lowHz", "midHz", "highHz" };
+// The settings that change how a pad is made (its level is applied while it plays).
+constexpr const char* remaking[] = { "tune", "length", "low", "mid", "high", "lowHz", "midHz", "highHz" };
+
 SamplePtr makeSample (const Sound& sound, const Moment& m, int pad, Shape shape)
 {
     return std::make_shared<const Sample> (DrumMaker::make (sound, m, (Drum) pad, shape));
@@ -50,20 +55,20 @@ struct DrumAudioProcessor::Watcher : juce::AudioProcessorValueTreeState::Listene
     {
         owner.parameters.addParameterListener ("drumness", this);
         for (int i = 0; i < numDrums; ++i)
-            for (auto* what : { "tune", "length" }) owner.parameters.addParameterListener (padParameter (i, what), this);
+            for (auto* what : remaking) owner.parameters.addParameterListener (padParameter (i, what), this);
     }
     ~Watcher() override
     {
         owner.parameters.removeParameterListener ("drumness", this);
         for (int i = 0; i < numDrums; ++i)
-            for (auto* what : { "tune", "length" }) owner.parameters.removeParameterListener (padParameter (i, what), this);
+            for (auto* what : remaking) owner.parameters.removeParameterListener (padParameter (i, what), this);
     }
     // Can come from the audio thread (automation), so it only leaves a note for the timer.
     void parameterChanged (const juce::String& id, float) override
     {
         if (id == "drumness") { owner.changed.fetch_or ((1 << numDrums) - 1); return; }
-        for (int i = 0; i < numDrums; ++i)
-            if (id == padParameter (i, "tune") || id == padParameter (i, "length")) owner.changed.fetch_or (1 << i);
+        const int pad = id.getCharPointer()[3] - '1'; // "pad1_tune"
+        if (juce::isPositiveAndBelow (pad, numDrums)) owner.changed.fetch_or (1 << pad);
     }
     DrumAudioProcessor& owner;
 };
@@ -83,16 +88,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout DrumAudioProcessor::layout()
             return (sign && v > 0.0f ? "+" + text : text);
         });
     };
-    l.add (std::make_unique<Float> (juce::ParameterID ("drumness", 1), "Original to drum", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 70.0f, number (0, "%")));
+    l.add (std::make_unique<Float> (juce::ParameterID ("drumness", 1), "Original to drum", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 60.0f, number (0, "%")));
     l.add (std::make_unique<Float> (juce::ParameterID ("volume", 1), "Volume", juce::NormalisableRange<float> (-48.0f, 6.0f, 0.1f, 2.0f), -4.0f, number (1, "dB", true)));
     for (int i = 0; i < numDrums; ++i)
     {
         const juce::String name (info ((Drum) i).name);
-        l.add (std::make_unique<Float> (juce::ParameterID (padParameter (i, "tune"), 1), name + " tune", juce::NormalisableRange<float> (-12.0f, 12.0f, 0.5f), 0.0f, number (1, "st", true)));
+        l.add (std::make_unique<Float> (juce::ParameterID (padParameter (i, "tune"), 1), name + " tune", juce::NormalisableRange<float> (-24.0f, 24.0f, 0.5f), 0.0f, number (1, "st", true)));
         juce::NormalisableRange<float> times (0.3f, 3.0f, 0.01f);
         times.setSkewForCentre (1.0f);
         l.add (std::make_unique<Float> (juce::ParameterID (padParameter (i, "length"), 1), name + " length", times, 1.0f, number (2, "x")));
         l.add (std::make_unique<Float> (juce::ParameterID (padParameter (i, "level"), 1), name + " level", juce::NormalisableRange<float> (-24.0f, 6.0f, 0.1f, 2.0f), 0.0f, number (1, "dB", true)));
+        for (size_t b = 0; b < 3; ++b)
+        {
+            const float hz = Tone().points[b].hz;
+            juce::NormalisableRange<float> range (30.0f, 16000.0f);
+            range.setSkewForCentre (700.0f);
+            l.add (std::make_unique<Float> (juce::ParameterID (padParameter (i, bands[b]), 1), name + " " + bands[b], juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, number (1, "dB", true)));
+            l.add (std::make_unique<Float> (juce::ParameterID (padParameter (i, bandFreqs[b]), 1), name + " " + bands[b] + " frequency", range, hz, number (0, "Hz")));
+        }
     }
     return l;
 }
@@ -150,9 +163,10 @@ Kit DrumAudioProcessor::getKit() const
 
 Shape DrumAudioProcessor::shapeFor (int pad) const
 {
-    return { parameters.getRawParameterValue ("drumness")->load() / 100.0f,
-             parameters.getRawParameterValue (padParameter (pad, "tune"))->load(),
-             parameters.getRawParameterValue (padParameter (pad, "length"))->load() };
+    const auto value = [&] (const juce::String& id) { return parameters.getRawParameterValue (id)->load(); };
+    Shape s { value ("drumness") / 100.0f, value (padParameter (pad, "tune")), value (padParameter (pad, "length")) };
+    for (size_t b = 0; b < 3; ++b) s.tone.points[b] = { value (padParameter (pad, bandFreqs[b])), value (padParameter (pad, bands[b])) };
+    return s;
 }
 
 void DrumAudioProcessor::moveTo (int pad)
@@ -162,7 +176,7 @@ void DrumAudioProcessor::moveTo (int pad)
         return;
     if (p.customStart >= 0)
     {
-        p.moment = SoundAnalyzer::momentAt (*kit.sound, p.customStart);
+        p.moment = SoundAnalyzer::momentAt (*kit.sound, p.customStart, p.customLength, 0);
         return;
     }
     const auto& choices = kit.sound->choices[(size_t) pad];
@@ -170,8 +184,9 @@ void DrumAudioProcessor::moveTo (int pad)
     p.moment = kit.sound->moments[(size_t) choices[(size_t) p.choice]];
 }
 
-void DrumAudioProcessor::setSample (int pad, SamplePtr sample)
+void DrumAudioProcessor::setSample (int pad, SamplePtr sample, double speed)
 {
+    kit.pads[(size_t) pad].speed = speed;
     auto& current = kit.pads[(size_t) pad].sample;
     if (current != nullptr) retired.push_back (current);
     current = sample;
@@ -213,9 +228,14 @@ void DrumAudioProcessor::loadFile (const juce::File& file)
         }
         const auto packed = pack (sound->audio);
         std::array<SamplePtr, numDrums> samples;
+        std::array<double, numDrums> speeds {};
         changed = 0; // (settings changed after this are picked up again)
         for (int i = 0; i < numDrums; ++i)
-            samples[(size_t) i] = makeSample (*sound, sound->moments[(size_t) sound->choices[(size_t) i].front()], i, shapeFor (i));
+        {
+            const auto& m = sound->moments[(size_t) sound->choices[(size_t) i].front()];
+            samples[(size_t) i] = makeSample (*sound, m, i, shapeFor (i));
+            speeds[(size_t) i] = DrumMaker::speed (*sound, m, (Drum) i, shapeFor (i));
+        }
 
         const juce::ScopedLock guard (kitLock);
         if (mine != generation) return; // another file was dropped in the meantime
@@ -229,9 +249,10 @@ void DrumAudioProcessor::loadFile (const juce::File& file)
         {
             kit.pads[(size_t) i].choice = 0;
             kit.pads[(size_t) i].customStart = -1;
+            kit.pads[(size_t) i].customLength = 0;
             moveTo (i);
             ++version[(size_t) i];
-            setSample (i, samples[(size_t) i]);
+            setSample (i, samples[(size_t) i], speeds[(size_t) i]);
         }
         sendChangeMessage();
     });
@@ -257,9 +278,10 @@ void DrumAudioProcessor::remake (int pads)
                     moment = kit.pads[(size_t) i].moment;
                 }
                 auto sample = makeSample (*sound, moment, i, shapeFor (i));
+                const double speed = DrumMaker::speed (*sound, moment, (Drum) i, shapeFor (i));
                 const juce::ScopedLock inner (kitLock);
                 if (mine != version[(size_t) i]) return;
-                setSample (i, std::move (sample));
+                setSample (i, std::move (sample), speed);
                 sendChangeMessage();
             });
         }
@@ -285,19 +307,22 @@ void DrumAudioProcessor::stepChoice (int pad, int delta)
         // From a place of the user's own, the arrows go back to the list where it was left.
         if (p.customStart < 0) p.choice = ((p.choice + delta) % count + count) % count;
         p.customStart = -1;
+        p.customLength = 0;
         moveTo (pad);
     }
     remake (1 << pad);
     sendChangeMessage();
 }
 
-void DrumAudioProcessor::setMoment (int pad, int sample)
+void DrumAudioProcessor::setMoment (int pad, int sample, int length, int snap)
 {
     {
         const juce::ScopedLock guard (kitLock);
         if (kit.sound == nullptr) return;
-        kit.pads[(size_t) pad].customStart = juce::jlimit (0, (int) kit.sound->audio.size() - 1, sample);
-        moveTo (pad);
+        auto& p = kit.pads[(size_t) pad];
+        p.moment = SoundAnalyzer::momentAt (*kit.sound, juce::jlimit (0, (int) kit.sound->audio.size() - 1, sample), length, snap);
+        p.customStart = p.moment.start;
+        p.customLength = std::max (0, length);
     }
     remake (1 << pad);
     sendChangeMessage();
@@ -315,6 +340,7 @@ void DrumAudioProcessor::shuffle()
             const int count = (int) kit.sound->choices[(size_t) i].size();
             if (count > 1) p.choice = (p.choice + 1 + random.nextInt (count - 1)) % count; // never the same one
             p.customStart = -1;
+            p.customLength = 0;
             moveTo (i);
         }
     }
@@ -382,6 +408,8 @@ void DrumAudioProcessor::getStateInformation (juce::MemoryBlock& data)
                 pad.setProperty ("choices", choices.joinIntoString (" "), nullptr);
                 pad.setProperty ("choice", p.choice, nullptr);
                 pad.setProperty ("customStart", p.customStart, nullptr);
+                pad.setProperty ("customLength", p.customLength, nullptr);
+                pad.setProperty ("speed", p.speed, nullptr);
                 if (p.sample != nullptr) pad.setProperty ("sample", juce::var (pack (*p.sample)), nullptr);
                 k.appendChild (pad, nullptr);
             }
@@ -436,6 +464,8 @@ void DrumAudioProcessor::setStateInformation (const void* data, int size)
                 auto& p = restored.pads[(size_t) pad++];
                 p.choice = c["choice"];
                 p.customStart = c["customStart"];
+                p.customLength = c["customLength"];
+                p.speed = c.getProperty ("speed", 1.0);
                 if (auto audio = unpack (c["sample"].getBinaryData()); ! audio.empty()) p.sample = std::make_shared<const Sample> (std::move (audio));
             }
         if (pad < numDrums || ! sound->usable()) sound.reset(); // damaged: better no kit than half of one
@@ -463,7 +493,7 @@ void DrumAudioProcessor::setStateInformation (const void* data, int size)
         {
             moveTo (i);
             ++version[(size_t) i];
-            setSample (i, sound != nullptr ? samples[(size_t) i] : nullptr);
+            setSample (i, sound != nullptr ? samples[(size_t) i] : nullptr, restored.pads[(size_t) i].speed);
             if (sound != nullptr && samples[(size_t) i] == nullptr) missing |= 1 << i;
         }
         changed = 0; // the settings came with the finished drums, so nothing has to be made again

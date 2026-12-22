@@ -5,20 +5,26 @@ using namespace atd;
 
 namespace
 {
-constexpr int margin = 24, top = 76, viewHeight = 208, tilesTop = top + viewHeight + 18, sideX = 732, sideWidth = 204;
-const juce::Rectangle<int> knobCard { sideX, tilesTop, sideWidth, 214 }, padCard { sideX, tilesTop + 226, sideWidth, 130 };
+constexpr int margin = 24, top = 76, viewHeight = 286, tilesTop = top + viewHeight + 16, tileHeight = 150, tileGap = 12, sideX = 732, sideWidth = 204;
+const juce::Rectangle<int> knobCard { sideX, tilesTop, sideWidth, 184 }, padCard { sideX, tilesTop + 196, sideWidth, 116 };
 } // namespace
 
 DrumEditor::DrumEditor (DrumAudioProcessor& p)
     : AudioProcessorEditor (p), processor (p),
       logo (juce::Drawable::createFromImageData (BinaryData::fortyvoltslockup_svg, BinaryData::fortyvoltslockup_svgSize)),
-      volumeAttachment (p.parameters, "volume", volume), drumnessAttachment (p.parameters, "drumness", drumness)
+      toneView (p.parameters), volumeAttachment (p.parameters, "volume", volume), drumnessAttachment (p.parameters, "drumness", drumness)
 {
     setLookAndFeel (&look);
 
     addAndMakeVisible (view);
     view.onBrowse = [this] { browse(); };
-    view.onPick = [this] (int sample) { playWhenMade (selected); processor.setMoment (selected, sample); };
+    view.onPick = [this] (int start, int samples, int snap) { playWhenMade (selected); processor.setMoment (selected, start, samples, snap); };
+    addChildComponent (toneView);
+    for (auto* b : { &zoomOut, &zoomIn }) addChildComponent (*b);
+    zoomOut.setTooltip ("Zoom out");
+    zoomIn.setTooltip ("Zoom in");
+    zoomOut.onClick = [this] { view.zoomBy (2.0); };
+    zoomIn.onClick = [this] { view.zoomBy (0.5); };
 
     for (int i = 0; i < numDrums; ++i)
     {
@@ -43,14 +49,14 @@ DrumEditor::DrumEditor (DrumAudioProcessor& p)
     volume.setTitle ("Volume");
     volume.setTooltip ("Volume");
     drumness.setTitle ("Original to drum");
-    drumness.setTooltip ("How much of a drum it becomes. Lower keeps more of the original sound.");
+    drumness.setTooltip ("How far the sound is turned into a drum. Lower keeps more of the original.");
     for (auto [slider, id] : { std::pair<juce::Slider*, const char*> { &volume, "volume" }, { &drumness, "drumness" } })
         if (auto* parameter = processor.parameters.getParameter (id))
             slider->setDoubleClickReturnValue (true, parameter->convertFrom0to1 (parameter->getDefaultValue()));
 
     select (0);
     processor.addChangeListener (this);
-    setSize (960, tilesTop + 356 + margin);
+    setSize (960, tilesTop + 2 * tileHeight + tileGap + margin);
     refresh();
     lastFrame = juce::Time::getMillisecondCounterHiRes();
     startTimerHz (60);
@@ -88,7 +94,7 @@ void DrumEditor::paint (juce::Graphics& g)
     g.drawText ("Character", k.withTrimmedLeft (16.0f).withY (k.getY() + 11.0f).withHeight (18.0f), juce::Justification::centredLeft);
     g.setColour (theme::grey);
     g.setFont (theme::mono (10.5f));
-    const auto ends = k.reduced (24.0f, 0.0f).withY (k.getBottom() - 30.0f).withHeight (16.0f);
+    const auto ends = k.reduced (24.0f, 0.0f).withY (k.getBottom() - 28.0f).withHeight (16.0f);
     g.drawText ("original", ends, juce::Justification::centredLeft);
     g.drawText ("drum", ends, juce::Justification::centredRight);
 
@@ -107,13 +113,18 @@ void DrumEditor::resized()
     shuffleButton.setBounds (view.getRight() - 24 - 78, top + 18, 78, 32);
     beatButton.setBounds (shuffleButton.getX() - 8 - 92, top + 18, 92, 32);
 
-    constexpr int width = 165, height = 172, gap = 12;
+    const auto zoom = view.zoomArea().toNearestInt().translated (view.getX(), view.getY());
+    toneView.setBounds (zoom.getRight() + 20, zoom.getY(), view.getRight() - 24 - zoom.getRight() - 20, zoom.getHeight() + 28);
+    zoomIn.setBounds (zoom.getRight() - 24, zoom.getBottom() + 5, 24, 24);
+    zoomOut.setBounds (zoomIn.getX() - 28, zoomIn.getY(), 24, 24);
+
+    constexpr int width = 165, height = tileHeight, gap = tileGap;
     for (int i = 0; i < (int) tiles.size(); ++i)
         tiles[(size_t) i]->setBounds (margin + (i % 4) * (width + gap), tilesTop + (i / 4) * (height + gap), width, height);
 
-    drumness.setBounds (knobCard.getCentreX() - 68, knobCard.getY() + 40, 136, 136);
+    drumness.setBounds (knobCard.getCentreX() - 58, knobCard.getY() + 36, 116, 116);
     for (int i = 0; i < 3; ++i)
-        std::array<juce::Component*, 3> { &tune, &length, &level }[(size_t) i]->setBounds (padCard.getX() + 6 + i * 64, padCard.getY() + 42, 64, 70);
+        std::array<juce::Component*, 3> { &tune, &length, &level }[(size_t) i]->setBounds (padCard.getX() + 6 + i * 64, padCard.getY() + 36, 64, 70);
 }
 
 //==============================================================================
@@ -122,6 +133,8 @@ void DrumEditor::select (int pad)
     selected = pad;
     for (int i = 0; i < (int) tiles.size(); ++i) tiles[(size_t) i]->setSelected (i == pad);
     view.setSelected (pad);
+    toneView.setPad (pad);
+    toneView.setDrum (processor.getKit());
 
     // The three small knobs now belong to this pad. (Old attachments go first: they'd copy values.)
     tuneAttachment.reset();
@@ -146,12 +159,13 @@ void DrumEditor::refresh()
     const auto kit = processor.getKit();
     const bool ready = kit.sound != nullptr;
     view.setKit (kit);
+    toneView.setDrum (kit);
     for (int i = 0; i < numDrums; ++i)
     {
         const auto& p = kit.pads[(size_t) i];
         tiles[(size_t) i]->setDrum (p.sample, p.customStart >= 0 ? -1 : p.choice, ready ? (int) kit.sound->choices[(size_t) i].size() : 0);
     }
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &beatButton, &shuffleButton }) c->setVisible (ready);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &beatButton, &shuffleButton, &toneView, &zoomOut, &zoomIn }) c->setVisible (ready);
     exportButton.setEnabled (ready);
     beatButton.setToggleState (processor.isBeatOn(), juce::dontSendNotification);
     beatButton.setButtonText (processor.isBeatOn() ? "Stop" : "Play beat");
@@ -182,6 +196,7 @@ void DrumEditor::timerCallback()
         tiles[(size_t) i]->setLight (lights[(size_t) i]);
     }
     view.setLights (lights, seconds);
+    if (toneView.isVisible()) toneView.update();
     processor.fadeActivity ((float) std::exp (-seconds * 6.0));
 }
 

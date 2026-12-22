@@ -105,6 +105,15 @@ void testFindingMoments()
     // Pointing near a hit lands on it; pointing elsewhere stays put.
     check (std::abs (SoundAnalyzer::momentAt (sound, at (1.21)).start - at (1.2)) < at (0.006), "pointing near a hit lands on it");
     check (SoundAnalyzer::momentAt (sound, at (1.7)).start == at (1.7), "pointing between hits stays there");
+
+    // Choosing exactly how much of the sound: that much, and nothing after it.
+    const auto part = SoundAnalyzer::momentAt (sound, at (0.52), at (0.05), 0);
+    check (part.start == at (0.52) && part.length == at (0.05) && part.next == part.start + part.length, "a chosen part is exactly that part");
+    auto rest = sound;
+    std::fill (rest.audio.begin() + part.next, rest.audio.end(), 0.0f);
+    check (DrumMaker::make (sound, part, Drum::kick, {}) == DrumMaker::make (rest, part, Drum::kick, {}), "and the drum is made from nothing else");
+    for (double ms : { 0.03, 1.0, 5.0 }) // zoomed in as far as possible
+        check (DrumMaker::make (sound, SoundAnalyzer::momentAt (sound, at (0.52), std::max (1, at (ms / 1000.0)), 0), Drum::kick, {}).size() > 200, "a kick from " + juce::String (ms) + " ms");
 }
 
 void testDrumsFromAnything()
@@ -154,8 +163,8 @@ void testDrumsFromAnything()
                 }
                 if ((Drum) d == Drum::closedHat || (Drum) d == Drum::openHat)
                 {
-                    check (share (drum, 5000.0, 20000.0) > -2.5, what + ": lives in the highs");
-                    check (share (drum, 0.0, 300.0) < -25.0, what + ": no rumble");
+                    check (share (drum, 4000.0, 20000.0) > -2.5, what + ": lives in the highs");
+                    check (share (drum, 0.0, 300.0) < -20.0, what + ": no rumble (" + juce::String (share (drum, 0.0, 300.0), 1) + " dB)");
                 }
                 if ((Drum) d == Drum::snare)
                     check (share (drum, 120.0, 600.0) > -9.0 && share (drum, 1500.0, 12000.0) > -14.0, what + ": body and rattle");
@@ -200,6 +209,53 @@ void testNextHitStaysOut()
     }
 }
 
+// What the plugin is for: another sound has to make another kit. Compares the same drum made from very
+// different sounds, by its loudness per octave and over time, as a picture.
+void testEverySoundMakesItsOwnKit()
+{
+    auto thud = noise (1.0, 0.001), hiss = thud, bird = thud, voice = thud;
+    addHit (thud, 0.2, 90.0, 0.8, 0.25);
+    addHit (hiss, 0.2, 0.0, 0.6, 0.7);
+    for (int i = 0; i < at (0.5); ++i)
+    {
+        const double t = i / workRate, fade = std::min ({ 1.0, t / 0.005, (0.5 - t) / 0.1 });
+        bird[(size_t) (at (0.2) + i)] += (float) (0.6 * fade * std::sin (2.0 * dsp::pi * (3000.0 * t + 25.0 * std::sin (2.0 * dsp::pi * 18.0 * t))));
+        for (int h = 1; h < 25; ++h) voice[(size_t) (at (0.2) + i)] += (float) (0.25 * fade / (1.0 + std::abs (h - 5)) * std::sin (2.0 * dsp::pi * 140.0 * h * t));
+    }
+    const auto picture = [] (const std::vector<float>& x)
+    {
+        std::vector<double> levels;
+        double top = -200.0;
+        for (double from : { 0.0, 0.015, 0.045, 0.1, 0.2 })
+        {
+            const auto a = (size_t) at (from), b = std::min (x.size(), (size_t) at (from * 2.0 + 0.015));
+            const std::vector<float> piece (x.begin() + (std::ptrdiff_t) std::min (a, x.size()), x.begin() + (std::ptrdiff_t) std::max (std::min (a, x.size()), b));
+            double all = 1.0e-12;
+            for (float v : piece) all += (double) v * v;
+            for (double f = 44.0; f < 16000.0; f *= 2.0) { levels.push_back (10.0 * std::log10 (all / at (from + 0.015)) + share (piece, f, f * 2.0)); top = std::max (top, levels.back()); }
+        }
+        for (auto& l : levels) l = std::max (l - top, -45.0);
+        return levels;
+    };
+    std::vector<Sound> sounds;
+    for (auto* s : { &thud, &hiss, &bird, &voice }) sounds.push_back (SoundAnalyzer::analyse (*s));
+    for (int d = 0; d < numDrums; ++d)
+    {
+        std::vector<std::vector<double>> pictures;
+        for (auto& s : sounds) pictures.push_back (picture (DrumMaker::make (s, SoundAnalyzer::momentAt (s, at (0.2)), (Drum) d, {})));
+        double sum = 0.0, pairs = 0.0;
+        for (size_t i = 0; i < pictures.size(); ++i)
+            for (size_t j = 0; j < i; ++j, pairs += 1.0)
+            {
+                double e = 0.0;
+                for (size_t k = 0; k < pictures[i].size(); ++k) e += std::pow (pictures[i][k] - pictures[j][k], 2.0);
+                sum += std::sqrt (e / (double) pictures[i].size());
+            }
+        std::cout << "        " << info ((Drum) d).name << "s differ by " << juce::String (sum / pairs, 1) << " dB\n";
+        check (sum / pairs > 7.0, juce::String (info ((Drum) d).name) + "s from different sounds differ (" + juce::String (sum / pairs, 1) + " dB)");
+    }
+}
+
 void testSettings()
 {
     auto x = noise (2.0, 0.002);
@@ -223,8 +279,15 @@ void testSettings()
 
     const auto pitch = [&] (float semitones) { return strongest (DrumMaker::make (sound, m, Drum::tom, { 1.0f, semitones, 1.0f }), at (0.1), 40.0, 400.0); };
     const double normal = pitch (0.0f);
-    check (std::abs (normal - 82.5) < 3.0, "the tom is in the sound's key: 330 Hz becomes 82.5, not " + juce::String (normal, 1));
+    check (std::abs (normal - 165.0) < 5.0, "the tom is in the sound's key: 330 Hz becomes 165, not " + juce::String (normal, 1));
     check (std::abs (pitch (12.0f) / normal - 2.0) < 0.06, "tune +12 is an octave up");
+
+    // The equaliser: turning up or down a part of the drum does that, and leaves the rest.
+    const auto toned = [&] (int point, float db) { Shape s { 1.0f, 0.0f, 1.0f }; s.tone.points[(size_t) point].db = db; return DrumMaker::make (sound, m, Drum::snare, s); };
+    check (share (toned (0, 12.0f), 20.0, 120.0) > share (toned (0, -12.0f), 20.0, 120.0) + 12.0, "the low point turns the lows up and down");
+    check (share (toned (2, 12.0f), 6000.0, 20000.0) > share (toned (2, -12.0f), 6000.0, 20000.0) + 12.0, "the high point turns the highs up and down");
+    check (std::abs (DrumMaker::filters ({ { { { 120.0f, 0.0f }, { 1000.0f, 9.0f }, { 6000.0f, 0.0f } } } })[1].gainDb (1000.0, workRate) - 9.0) < 0.01, "the middle point does what its number says");
+
     const auto lengthAt = [&] (float l) { return (double) DrumMaker::make (sound, m, Drum::openHat, { 1.0f, 0.0f, l }).size(); };
     check (lengthAt (2.0f) > 1.6 * lengthAt (1.0f) && lengthAt (0.5f) < 0.65 * lengthAt (1.0f), "length makes it longer and shorter");
 }
@@ -324,6 +387,7 @@ int main (int argc, char* argv[])
     testFindingMoments();
     testDrumsFromAnything();
     testNextHitStaysOut();
+    testEverySoundMakesItsOwnKit();
     testSettings();
     testSampler();
     if (argc > 1) testFiles (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[1])));

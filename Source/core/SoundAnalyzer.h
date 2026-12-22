@@ -13,7 +13,8 @@ public:
     static Sound analyse (std::vector<float> audio);
 
     // Describes the moment at a place the user points at. It snaps to a moment that was found when
-    // that is within a few milliseconds, so it's easy to land on the start of a hit.
-    static Moment momentAt (const Sound& sound, int sample, int snap = (int) (0.02 * workRate));
+    // that is at most `snap` samples away, so it's easy to land on the start of a hit. It lasts until it
+    // has died away or the next hit, or for exactly `length` samples when that's more than 0.
+    static Moment momentAt (const Sound& sound, int sample, int length = 0, int snap = (int) (0.02 * workRate));
 };
 } // namespace atd

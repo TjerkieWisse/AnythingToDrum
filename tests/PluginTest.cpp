@@ -4,6 +4,7 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "media/MediaReader.h"
+#include "core/DrumMaker.h"
 #include <iostream>
 
 namespace
@@ -90,14 +91,53 @@ void run (const juce::File& file, const juce::File& out)
     pump (400);
     snap (*editor, out.getChildFile ("3-kit.png"));
 
+    const auto mouse = [] (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+    {
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&] (juce::Point<float> at) { return juce::MouseEvent (source, at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, from, now, 1, true); };
+        c.mouseDown (event (from));
+        for (int i = 1; i <= 8; ++i) c.mouseDrag (event (from + (to - from) * (i / 8.0f)));
+        c.mouseUp (event (to));
+    };
+
     // Clicking in the sound moves the selected pad (the kick), and only that one.
     auto* view = dynamic_cast<atd::SoundView*> (editor->getChildComponent (0));
     if (view == nullptr) for (auto* c : editor->getChildren()) if (auto* v = dynamic_cast<atd::SoundView*> (c)) view = v;
-    view->onPick ((int) kit.sound->audio.size() / 2);
+    mouse (*view, { (float) view->getWidth() / 2.0f, 88.0f }, { (float) view->getWidth() / 2.0f, 88.0f });
     check (settle (*p), "moves a pad");
     auto moved = p->getKit();
     check (moved.pads[0].customStart >= 0 && moved.pads[0].sample != kit.pads[0].sample, "the kick is made from the new place");
     check (moved.pads[1].sample == kit.pads[1].sample, "the snare is left alone");
+
+    // The zoomed view: dragging the part's ends changes how much of the sound is used, dragging it moves it.
+    pump (700);
+    const auto zoom = view->zoomArea();
+    const auto part = p->getKit().pads[0].moment;
+    const auto x = [&] (double share) { return zoom.getX() + zoom.getWidth() * (float) share; }; // (framed: the part is 1/1.6 of the view, from 15%)
+    mouse (*view, { x (0.15 + 0.625), zoom.getCentreY() }, { x (0.15 + 0.3125), zoom.getCentreY() });
+    settle (*p);
+    const auto halved = p->getKit().pads[0];
+    check (halved.moment.start == part.start && std::abs (halved.moment.length - part.length / 2) < part.length / 20, "dragging its end uses half of the part (" + juce::String (part.length) + " to " + juce::String (halved.moment.length) + " samples)");
+    check (halved.sample != moved.pads[0].sample, "and makes the drum from that");
+    mouse (*view, { x (0.3), zoom.getCentreY() }, { x (0.4), zoom.getCentreY() });
+    settle (*p);
+    const auto shifted = p->getKit().pads[0].moment;
+    check (shifted.start > part.start && shifted.length == halved.moment.length, "dragging the part moves it, as long as it was");
+    view->zoomBy (0.25);
+    pump (500);
+    snap (*editor, out.getChildFile ("4-zoomed.png"));
+
+    // The equaliser: pulling its last point up makes the drum brighter.
+    atd::ToneView* toneView = nullptr;
+    for (auto* c : editor->getChildren()) if (auto* v = dynamic_cast<atd::ToneView*> (c)) toneView = v;
+    const auto dull = p->getKit().pads[0].sample;
+    mouse (*toneView, toneView->placeOf (2), toneView->placeOf (2) + juce::Point<float> (-20.0f, -40.0f));
+    settle (*p);
+    check (p->parameters.getRawParameterValue (DrumAudioProcessor::padParameter (0, "high"))->load() > 6.0f && p->getKit().pads[0].sample != dull, "dragging a point of the equaliser remakes the drum");
+    check (p->getKit().pads[1].sample == kit.pads[1].sample, "and still just that one");
+    pump (200);
+    snap (*editor, out.getChildFile ("5-tone.png"));
 
     // Settings, saving and opening again.
     auto set = [&] (const juce::String& id, float value) { auto* q = p->parameters.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (value)); };
@@ -122,6 +162,7 @@ void run (const juce::File& file, const juce::File& out)
     settle (second);
     check (sameKit (kit, second.getKit(), 1.0e-6f), "and still the same a moment later");
     check (std::abs (second.parameters.getRawParameterValue ("drumness")->load() - 45.0f) < 0.01f, "with its settings");
+    check (second.getKit().pads[0].moment.length == kit.pads[0].moment.length && std::abs (second.getKit().pads[0].speed - kit.pads[0].speed) < 1.0e-9, "and the parts that were chosen");
     second.stepChoice (0, 0);
     check (settle (second) && second.getKit().pads[0].sample != nullptr, "and can be changed");
     for (int cut : { 0, 5, 100, (int) saved.getSize() / 2, (int) saved.getSize() - 10 }) second.setStateInformation (saved.getData(), cut);
@@ -154,7 +195,7 @@ void run (const juce::File& file, const juce::File& out)
     p->loadFile (bad);
     settle (*p);
     check (p->getKit().error.isNotEmpty() && p->getKit().name == "Another sound" && loudness (*p, 38) > 0.05f, "a broken file keeps the old kit: \"" + p->getKit().error + "\"");
-    snap (*editor, out.getChildFile ("4-error.png"));
+    snap (*editor, out.getChildFile ("6-error.png"));
     p->loadFile (file);
     settle (*p);
 
@@ -176,7 +217,7 @@ void run (const juce::File& file, const juce::File& out)
         if (i % 40 == 0) set ("drumness", (float) (i % 100));
         if (i % 90 == 0) p->shuffle();
         if (i % 8 == 0) pump (2);
-        if (i == 790) snap (*editor, out.getChildFile ("5-playing.png"));
+        if (i == 790) snap (*editor, out.getChildFile ("7-playing.png"));
     }
     p->setBeat (false);
     check (finite && top > 0.2f && top < 1.6f, "plays while it's being changed (peak " + juce::String (juce::Decibels::gainToDecibels (top), 1) + " dB)");

@@ -11,6 +11,8 @@ perc, crash; ten or more of each. Uses CLAP, a model that relates sounds to each
   type    how often a pad is most like real samples of its own type (first the same for the real samples
           themselves: that's the most to hope for)
   source  how often the sound a pad was made from is among the 5 it resembles most
+  variety how much a pad differs from the same pad in the other kits, compared with how much real samples
+          of that type differ from each other (1 = as much): by CLAP, and by spectrogram
 """
 import glob
 import os
@@ -49,6 +51,25 @@ def embed(files):
     return np.concatenate(parts)
 
 
+def picture(file):
+    """Its loudness in 32 bands over the first 0.3 s, in dB below its loudest."""
+    x, _ = librosa.load(file, sr=44100, mono=True)
+    m = librosa.feature.melspectrogram(y=np.pad(x[:13230], (0, max(0, 13230 - len(x)))), sr=44100, n_fft=1024, hop_length=441, n_mels=32, fmin=30)
+    return np.maximum(10 * np.log10(m / m.max() + 1e-9), -50).ravel()
+
+
+def spread(vectors, distance):
+    return np.mean([distance(a, b) for i, a in enumerate(vectors) for b in vectors[:i]])
+
+
+def cosine(a, b):
+    return 1 - a @ b
+
+
+def rms(a, b):
+    return np.sqrt(np.mean((a - b) ** 2))
+
+
 def nearest_type(e, real, types, skip=None):
     s = real @ e
     if skip is not None:
@@ -78,6 +99,8 @@ for t in TYPES:
 like -= like.mean(1, keepdims=True)
 source = (like > like[np.arange(len(own)), own][:, None]).sum(1) < 5
 
-for t in TYPES:
-    print(f"{t:11s} drum {drum[pad == t].mean():.2f}  type {right[pad == t].mean():.2f}  source {source[pad == t].mean():.2f}")
-print(f"{'all':11s} drum {drum.mean():.2f}  type {right.mean():.2f}  source {source.mean():.2f} (by chance: {5 / len(names):.2f})")
+pictures, real_pictures = np.array([picture(f) for f in files]), np.array([picture(f) for f in real_files])
+variety = np.array([[spread(e[pad == t], cosine) / spread(real[types == t], cosine), spread(pictures[pad == t], rms) / spread(real_pictures[types == t], rms)] for t in TYPES])
+for t, v in zip(TYPES, variety):
+    print(f"{t:11s} drum {drum[pad == t].mean():.2f}  type {right[pad == t].mean():.2f}  source {source[pad == t].mean():.2f}  variety {v[0]:.2f} {v[1]:.2f}")
+print(f"{'all':11s} drum {drum.mean():.2f}  type {right.mean():.2f}  source {source.mean():.2f} (by chance: {5 / len(names):.2f})  variety {variety[:, 0].mean():.2f} {variety[:, 1].mean():.2f}")

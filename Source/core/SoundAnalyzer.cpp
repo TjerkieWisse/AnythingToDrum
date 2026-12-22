@@ -345,13 +345,14 @@ Sound SoundAnalyzer::analyse (std::vector<float> audio)
     return sound;
 }
 
-Moment SoundAnalyzer::momentAt (const Sound& sound, int sample, int snap)
+Moment SoundAnalyzer::momentAt (const Sound& sound, int sample, int length, int snap)
 {
     const auto& x = sound.audio;
     sample = juce::jlimit (0, std::max (0, (int) x.size() - block), sample);
     const Moment* nearest = nullptr;
     int next = (int) x.size();
-    auto begins = [&] (int place) { if (place > sample + snap) next = std::min (next, place); };
+    const int nothing = std::max (snap, (int) (0.02 * workRate)); // the next hit can't be this one
+    auto begins = [&] (int place) { if (place > sample + nothing) next = std::min (next, place); };
     if (! sound.moments.empty()) begins (sound.moments.front().start);
     for (auto& m : sound.moments)
     {
@@ -359,13 +360,23 @@ Moment SoundAnalyzer::momentAt (const Sound& sound, int sample, int snap)
             nearest = &m;
         begins (m.next);
     }
-    if (nearest != nullptr)
+    if (nearest != nullptr && length <= 0)
         return *nearest;
 
     Moment m;
-    m.start = sample;
-    m.next = next;
-    m.length = measureLength (blockLevels (x), m.start, std::min (next, m.start + (int) (2.0 * workRate)));
+    m.start = nearest != nullptr ? nearest->start : sample;
+    if (length > 0)
+    {
+        m.next = std::min ((int) x.size(), m.start + length);
+        m.length = std::max (1, m.next - m.start);
+    }
+    else
+    {
+        // (Only looks at the two seconds it can last: this has to be quick while dragging.)
+        const int base = m.start / block * block, limit = std::min (next, m.start + (int) (2.0 * workRate));
+        m.next = next;
+        m.length = measureLength (blockLevels ({ x.begin() + base, x.begin() + std::min ((int) x.size(), limit + block) }), m.start - base, limit - base);
+    }
     describe (juce::dsp::FFT (11), x, m);
     return m;
 }
