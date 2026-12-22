@@ -5,11 +5,13 @@
 
 namespace atd
 {
-// Turns one moment of a sound into a drum. The drum *is* that bit of the sound: nothing is synthesised.
+// Turns one moment of a sound into a drum. The drum *is* that bit of the sound. Nothing is synthesised, except
+// highs the recording doesn't have at all: noise that follows its waveform.
 //
 //  - The body (kick, snare, tom, perc) zooms in on its loudest few milliseconds: they're played at the speed
 //    (for a kick typically 4 times slower, sometimes 30) that puts the sound's own pitch where the drum
-//    lives, by whole octaves, with a drum's quick fall in pitch. All that's inside the sound, its overtones, growl, wobble, comes along.
+//    lives, by whole octaves, with a drum's quick fall in pitch. All that's inside the sound, its
+//    overtones, growl and wobble, comes along.
 //  - The air (the snare's rattle, clap, hats, crash) is the sound sped up or slowed down only as far as it
 //    takes to be as bright as such a drum can be; something with a clear tone is broken up into grains.
 //  - An equaliser then corrects only what no real drum of that kind has (see `usual` in the .cpp): between
