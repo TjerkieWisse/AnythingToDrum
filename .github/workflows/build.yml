@@ -57,7 +57,8 @@ jobs:
         timeout-minutes: 10
         run: |
           curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_$RUNNER_OS.zip"
-          unzip -q pluginval.zip
+          # GitHub's Windows machines have no unzip.
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -bso0 pluginval.zip; else unzip -q pluginval.zip; fi
           case "$RUNNER_OS" in
             macOS) tool=(pluginval.app/Contents/MacOS/pluginval) ;;
             Linux) tool=(xvfb-run -a ./pluginval) ;;
