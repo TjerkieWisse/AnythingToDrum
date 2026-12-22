@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-15 }
-          - { name: Windows, os: windows-2022 }
-          # Only tests: there's no Linux installer.
+          # The Mac plugin holds an Intel and an Apple silicon half; each half is tested on its own kind of
+          # Mac. The installer comes from the Intel one: GitHub is sometimes out of Apple silicon Macs.
+          - { name: macOS, os: macos-15-intel, installer: true }
+          - { name: macOS-Apple-silicon, os: macos-15 }
+          - { name: Windows, os: windows-2022, installer: true }
           - { name: Linux, os: ubuntu-24.04 }
     defaults:
       run:
@@ -78,7 +80,7 @@ jobs:
           exit "${PIPESTATUS[0]}"
 
       - name: macOS installer
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.installer
         run: installer/mac/build-pkg.sh "$ATD_NAME" "$ATD_VERSION" build/AnythingToDrum_artefacts/Release build/installer
 
       - name: Windows installer
@@ -91,7 +93,7 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Upload the installer
-        if: runner.os != 'Linux'
+        if: matrix.installer
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}-Installer
